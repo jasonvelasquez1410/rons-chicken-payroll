@@ -223,8 +223,13 @@ function renderApp() {
           </button>
 
           <div id="firebase-sync-pill" class="pill pill-dark" style="font-size: 0.76rem; padding: 0.45rem 0.85rem; display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer;" onclick="openCloudSyncModal()" title="Click to view Multi-Device Cloud Sync Status">
-            <span style="width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block;"></span>
-            <span style="color: #94a3b8; font-weight: 600;">Local Device</span>
+            ${(window.FirebaseSync && window.FirebaseSync.isInitialized && navigator.onLine && !window.FirebaseSync.hasPendingSync()) ? `
+              <span style="font-size: 0.78rem; line-height: 1;">🟢</span>
+              <span style="color: #10b981; font-weight: 700;">Cloud Synced</span>
+            ` : `
+              <span style="font-size: 0.78rem; line-height: 1;">🟡</span>
+              <span style="color: #f59e0b; font-weight: 700;">Offline – Waiting to Sync</span>
+            `}
           </div>
 
           <button class="btn-bento btn-bento-dark btn-sm" style="padding: 0.45rem 0.85rem; font-size: 0.78rem; display: inline-flex; align-items: center; gap: 0.4rem;" onclick="openModal('backup-modal')" title="Backup & Restore Full Payroll Database">
@@ -842,7 +847,8 @@ function renderApp() {
               </p>
             </div>
 
-            <!-- Firebase Config Input Box -->
+            <!-- Firebase Config Input Box (Locked to Management) -->
+            ${(currentUser.role === 'admin' || currentUser.permissions?.all) ? `
             <form id="firebase-config-form" onsubmit="handleSaveFirebaseConfig(event)">
               <div style="display: grid; gap: 1rem;">
                 <div>
@@ -881,6 +887,20 @@ function renderApp() {
                 </div>
               </div>
             </form>
+            ` : `
+            <div style="background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: var(--radius-sm); padding: 1rem 1.15rem; font-size: 0.82rem; color: var(--text-secondary);">
+              <div style="font-weight: 800; color: #f59e0b; margin-bottom: 0.35rem;">🔒 Cloud Sync Locked On by Management</div>
+              <p style="margin: 0 0 0.85rem; line-height: 1.45;">
+                Real-time cloud backup is enforced for all store terminals. Staff accounts cannot disconnect Firebase sync. Any offline entries will automatically push to the cloud as soon as internet reconnects.
+              </p>
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                <button type="button" class="btn-bento btn-bento-orange btn-sm" onclick="handleManualCloudSync()" style="font-size: 0.78rem; font-weight: 700;">
+                  ↺ Force Sync Now
+                </button>
+                <button type="button" class="btn-bento btn-bento-dark btn-sm" onclick="closeModal('cloud-sync-modal')">Close</button>
+              </div>
+            </div>
+            `}
 
             <!-- Quick Setup Guide for Developer & Sir Irl -->
             <div style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 1rem 1.15rem; font-size: 0.76rem; color: var(--text-secondary); line-height: 1.55;">

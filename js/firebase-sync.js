@@ -5,6 +5,7 @@
  */
 
 const FIREBASE_STORAGE_KEY = 'rons_payroll_firebase_config_v1';
+const PENDING_SYNC_KEY = 'rons_payroll_pending_cloud_sync_v1';
 const SYNC_COLLECTION = 'branches';
 const SYNC_DOC_ID = 'cugman_branch';
 
@@ -49,6 +50,13 @@ class FirebaseSync {
 
   static removeConfig() {
     try {
+      const currentUser = (window.DB && typeof window.DB.getCurrentUser === 'function')
+        ? window.DB.getCurrentUser()
+        : null;
+      if (currentUser && currentUser.role !== 'admin' && !currentUser.permissions?.all) {
+        console.warn("[FirebaseSync] Blocked disconnect attempt by non-admin user.");
+        return false;
+      }
       getSafeStorage().removeItem(FIREBASE_STORAGE_KEY);
       if (FirebaseSync.unsubscribeListener) {
         FirebaseSync.unsubscribeListener();
@@ -57,7 +65,22 @@ class FirebaseSync {
       FirebaseSync.isInitialized = false;
       FirebaseSync.db = null;
       FirebaseSync.updateStatusPill('disconnected');
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  static hasPendingSync() {
+    return getSafeStorage().getItem(PENDING_SYNC_KEY) === '1';
+  }
+
+  static markPendingSync(isPending) {
+    if (isPending) {
+      getSafeStorage().setItem(PENDING_SYNC_KEY, '1');
+    } else {
+      getSafeStorage().removeItem(PENDING_SYNC_KEY);
+    }
   }
 
   /**
@@ -116,7 +139,13 @@ class FirebaseSync {
 
       // Start listening to real-time changes
       this.startRealtimeListener();
-      this.updateStatusPill('connected');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        this.updateStatusPill('offline');
+      } else if (this.hasPendingSync()) {
+        this.pushLocalToCloud();
+      } else {
+        this.updateStatusPill('connected');
+      }
       console.log("[FirebaseSync] Connected to Firebase Firestore project:", config.projectId);
       return true;
     } catch (err) {
@@ -172,7 +201,16 @@ class FirebaseSync {
    * Push current local database to Firebase Cloud
    */
   static async pushLocalToCloud(isInitial = false) {
-    if (!this.db || !this.isInitialized) return false;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      this.markPendingSync(true);
+      this.updateStatusPill('offline');
+      return false;
+    }
+    if (!this.db || !this.isInitialized) {
+      this.markPendingSync(true);
+      this.updateStatusPill('offline');
+      return false;
+    }
 
     try {
       this.updateStatusPill('syncing');
@@ -193,12 +231,14 @@ class FirebaseSync {
         payload: fullData.payload
       }, { merge: true });
 
+      this.markPendingSync(false);
       this.updateStatusPill('connected');
       console.log("[FirebaseSync] Successfully synced local database to Cloud Firestore.");
       return true;
     } catch (err) {
       console.error("[FirebaseSync] Push Error:", err);
-      this.updateStatusPill('error', err.message);
+      this.markPendingSync(true);
+      this.updateStatusPill('offline', err.message);
       return false;
     }
   }
@@ -207,11 +247,12 @@ class FirebaseSync {
    * Update visual status indicator in the top navbar and modal
    */
   static updateStatusPill(status, message = '') {
+    this.lastStatus = status;
     const pill = document.getElementById('firebase-sync-pill');
     if (pill) {
       if (status === 'connected') {
         pill.innerHTML = `
-          <span style="width: 8px; height: 8px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981; display: inline-block;"></span>
+          <span style="font-size: 0.78rem; line-height: 1;">🟢</span>
           <span style="color: #10b981; font-weight: 700;">Cloud Synced</span>
         `;
         pill.title = "Real-time Cloud Synchronization Active across all devices";
@@ -221,24 +262,14 @@ class FirebaseSync {
           <span style="color: #f59e0b; font-weight: 700;">Syncing Cloud...</span>
         `;
         pill.title = "Connecting / Syncing with Google Cloud Firestore...";
-      } else if (status === 'offline') {
-        pill.innerHTML = `
-          <span style="width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 8px #f59e0b; display: inline-block;"></span>
-          <span style="color: #f59e0b; font-weight: 700;">Offline (Queued)</span>
-        `;
-        pill.title = "Offline mode active. All attendance & payroll edits are saved locally and will auto-sync when internet reconnects.";
-      } else if (status === 'error') {
-        pill.innerHTML = `
-          <span style="width: 8px; height: 8px; border-radius: 50%; background: #ef4444; display: inline-block;"></span>
-          <span style="color: #ef4444; font-weight: 700;">Sync Offline</span>
-        `;
-        pill.title = `Cloud Sync Error: ${message}`;
       } else {
         pill.innerHTML = `
-          <span style="width: 8px; height: 8px; border-radius: 50%; background: #64748b; display: inline-block;"></span>
-          <span style="color: #94a3b8; font-weight: 600;">Local Device</span>
+          <span style="font-size: 0.78rem; line-height: 1;">🟡</span>
+          <span style="color: #f59e0b; font-weight: 700;">Offline – Waiting to Sync</span>
         `;
-        pill.title = "Running in Local Offline Mode. Click to connect Free Firebase Cloud Sync.";
+        pill.title = message
+          ? `Offline – Waiting to Sync (${message}). Changes are saved locally and will auto-sync when reconnected.`
+          : "Offline – Waiting to Sync. All entries are saved locally and will auto-push to Firebase the second internet returns.";
       }
     }
 
@@ -297,6 +328,7 @@ class FirebaseSync {
 
 FirebaseSync.isInitialized = false;
 FirebaseSync.isSyncing = false;
+FirebaseSync.lastStatus = 'connecting';
 FirebaseSync.db = null;
 FirebaseSync.unsubscribeListener = null;
 
